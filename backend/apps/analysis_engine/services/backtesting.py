@@ -14,7 +14,6 @@ from .support_resistance import (
     calculate_zone_reactions,
     calculate_zone_strength,
 )
-
 from .signal_generator import (
     calculate_trend_score,
     calculate_momentum_score,
@@ -34,7 +33,7 @@ class BacktestConfig:
 
     SIGNAL_THRESHOLD = 20
 
-
+#loads hostorical OHLCV data for a stock
 def load_backtest_data(symbol: str) -> pd.DataFrame:
     try:
         stock = Stock.objects.get(
@@ -78,7 +77,7 @@ def load_backtest_data(symbol: str) -> pd.DataFrame:
 
     return prices
 
-
+#calculate technical indicators using hostorical prices
 def prepare_backtest_indicators(prices: pd.DataFrame) -> pd.DataFrame:
     indicators = calculate_all_indicators(prices)
 
@@ -96,7 +95,7 @@ def prepare_backtest_indicators(prices: pd.DataFrame) -> pd.DataFrame:
 
     return df
 
-
+#calculates historical support and resistance
 def calculate_historical_zones(prices: pd.DataFrame):
     df = prices.copy()
 
@@ -179,7 +178,7 @@ def calculate_historical_zones(prices: pd.DataFrame):
 
     return support_zones, resistance_zones
 
-
+#generates a bullish, bearish or neautral signal for a historical date
 def generate_historical_signal(row, support_zones, resistance_zones):
     trend_score = calculate_trend_score(
         row["sma_20"],
@@ -229,55 +228,100 @@ def generate_historical_signal(row, support_zones, resistance_zones):
         support_resistance_score,
     )
 
-
+#simulates entry , exit, transsaction costs and trade return
 def simulate_trade(
     signal_date,
     entry_row,
-    exit_row,
+    trade_rows,
     signal_results,
+    atr_at_signal=None,
 ):
     signal = signal_results["signal"]
 
     entry_price = float(entry_row["open"])
-    exit_price = float(exit_row["close"])
 
     if entry_price <= 0:
         raise ValueError("Entry price must be greater than zero.")
 
+    if signal not in ("bullish", "strong_bullish",
+                      "bearish", "strong_bearish"):
+        return None
+
+    if atr_at_signal is None or atr_at_signal <= 0:
+        raise ValueError("ATR must be greater than zero.")
+
+    stop_distance = float(atr_at_signal) * 2
+
+    is_bullish = signal in ("bullish", "strong_bullish")
+
+    stop_price = (
+        entry_price - stop_distance
+        if is_bullish
+        else entry_price + stop_distance
+    )
+
+    if stop_price <= 0:
+        raise ValueError("Calculated stop price must be positive.")
+
+    exit_price = None
+    exit_date = None
+    exit_reason = "holding_period"
+
+    for row in trade_rows:
+        open_price = float(row["open"])
+        high_price = float(row["high"])
+        low_price = float(row["low"])
+
+        if is_bullish:
+            if open_price <= stop_price:
+                exit_price = open_price
+            elif low_price <= stop_price:
+                exit_price = stop_price
+        else:
+            if open_price >= stop_price:
+                exit_price = open_price
+            elif high_price >= stop_price:
+                exit_price = stop_price
+
+        if exit_price is not None:
+            exit_date = row["trading_date"]
+            exit_reason = "stop_loss"
+            break
+
+    if exit_price is None:
+        final_row = trade_rows[-1]
+        exit_price = float(final_row["close"])
+        exit_date = final_row["trading_date"]
+
     if exit_price <= 0:
         raise ValueError("Exit price must be greater than zero.")
 
-    if signal in ("bullish", "strong_bullish"):
+    if is_bullish:
         gross_return = (
             (exit_price - entry_price) / entry_price
         ) * 100
-
-    elif signal in ("bearish", "strong_bearish"):
+    else:
         gross_return = (
             (entry_price - exit_price) / entry_price
         ) * 100
 
-    else:
-        return None
-
-    net_return = (
-        gross_return - BacktestConfig.ROUND_TRIP_COST_PCT
-    )
+    net_return = gross_return - BacktestConfig.ROUND_TRIP_COST_PCT
 
     return {
         "signal_date": str(signal_date),
         "entry_date": str(entry_row["trading_date"]),
-        "exit_date": str(exit_row["trading_date"]),
+        "exit_date": str(exit_date),
         "signal": signal,
         "score": signal_results["overall_score"],
-        "entry_price": entry_price,
+        "category_scores": signal_results.get("category_scores", {}),
         "exit_price": exit_price,
+        "stop_price": round(stop_price, 4),
+        "exit_reason": exit_reason,
         "gross_return_pct": round(gross_return, 4),
         "net_return_pct": round(net_return, 4),
         "win": net_return > 0,
     }
-
-
+#coordinates the complete historical simulation
 def run_backtest(symbol: str):
     df = prepare_backtest_indicators(
         load_backtest_data(symbol)
@@ -295,6 +339,7 @@ def run_backtest(symbol: str):
         "ema_20",
         "ema_50",
         "rsi_14",
+        "atr_14",
         "macd",
         "signal",
         "stoch_k",
@@ -334,15 +379,19 @@ def run_backtest(symbol: str):
         if signal_result["signal"] == "neutral":
             i += 1
             continue
-
-        entry_row = df.iloc[i + 1]
-        exit_row = df.iloc[i + holding_period]
-
+        
+        trade_rows = df.iloc[
+            i + 1:i + holding_period + 1
+        ].to_dict("records")
+        
+        entry_row = trade_rows[0]
+        
         trade = simulate_trade(
             signal_date=row["trading_date"],
             entry_row=entry_row,
-            exit_row=exit_row,
+            trade_rows=trade_rows,
             signal_results=signal_result,
+            atr_at_signal=row["atr_14"],
         )
 
         if trade is not None:
@@ -359,90 +408,48 @@ def run_backtest(symbol: str):
     )
     print("SIGNAL DISTRIBUTION:", dict(signal_distribution))
 
-    return {
-        "symbol": symbol.upper(),
-        "total_trades": len(trades),
-        "metrics": metrics,
-        "trades": trades,
-    }
-
-    df = prepare_backtest_indicators(
-        load_backtest_data(symbol)
+    benchmark_data = df.iloc[
+        BacktestConfig.MINIMUM_CANDLES:
+    ].copy()
+    
+    benchmark = calculate_buy_and_hold_benchmark(
+        benchmark_data
     )
-
-    trades = []
-
-    start_index = BacktestConfig.MINIMUM_CANDLES - 1
-    holding_period = BacktestConfig.HOLDING_PERIOD
-
-    for i in range(start_index, len(df) - holding_period):
-        history = df.iloc[: i + 1].copy()
-
-        support_zones, resistance_zones = (
-            calculate_historical_zones(history)
-        )
-
-        row = history.iloc[-1]
-
-        required_indicators = [
-            "sma_20",
-            "sma_50",
-            "ema_20",
-            "ema_50",
-            "rsi_14",
-            "macd",
-            "signal",
-            "stoch_k",
-            "stoch_d",
-            "adx",
-            "plus_di",
-            "minus_di",
-            "bb_upper",
-            "bb_lower",
-            "bb_middle",
-            "relative_volume",
-        ]
-
-        if row[required_indicators].isna().any():
-            continue
-
-        signal_result = generate_historical_signal(
-            row,
-            support_zones,
-            resistance_zones,
-        )
-
-        print(
-            row["trading_date"],
-            signal_result["signal"],
-            signal_result["overall_score"],
-        )
-
-        if signal_result["signal"] == "neutral":
-            continue
-
-        entry_row = df.iloc[i + 1]
-        exit_row = df.iloc[i + holding_period]
-
-        trade = simulate_trade(
-            signal_date=row["trading_date"],
-            entry_row=entry_row,
-            exit_row=exit_row,
-            signal_results=signal_result,
-        )
-
-        if trade is not None:
-            trades.append(trade)
-
-    metrics = calculate_backtest_metrics(trades)
-
     return {
         "symbol": symbol.upper(),
         "total_trades": len(trades),
         "metrics": metrics,
+        "benchmark": benchmark,
         "trades": trades,
     }
 
+def calculate_buy_and_hold_benchmark(df):
+    if df.empty:
+        raise ValueError("Historical data cannot be empty.")
+    
+    entry_price = float(df.iloc[0]["open"])
+    exit_price = float(df.iloc[-1]["close"])
+    
+    if entry_price <= 0 or exit_price <= 0:
+        raise ValueError("Entry and exit prices must be greater than zero.")
+    
+    gross_return = (
+        (exit_price - entry_price) / entry_price
+    ) * 100
+    
+    net_return = (
+        gross_return - BacktestConfig.ROUND_TRIP_COST_PCT
+    )
+    
+    return {
+        "entry_date": str(df.iloc[0]["trading_date"]),
+        "exit_date": str(df.iloc[-1]["trading_date"]),
+        "entry_price": entry_price,
+        "exit_price": exit_price,
+        "gross_return_pct": round(gross_return, 4),
+        "net_return_pct": round(net_return, 4),
+    }
+#calculates win rate, average return, profit factor, drawndown, and other metrics
 def calculate_backtest_metrics(trades):
     if not trades:
         return {
@@ -479,7 +486,10 @@ def calculate_backtest_metrics(trades):
 
     returns = [value / 100 for value in trade_returns]
 
-    equity = pd.Series(returns).add(1).cumprod()
+    equity = pd.Series(
+        [1.0] + [1 + value for value in returns]
+    ).cumprod()
+
     running_peak = equity.cummax()
 
     drawdown = ((equity / running_peak) - 1) * 100
