@@ -1,4 +1,3 @@
-
 from datetime import date
 
 from django.test import SimpleTestCase
@@ -26,6 +25,16 @@ class SimulateTradeTests(SimpleTestCase):
             "trading_date": date(2026, 1, 2),
             "open": 100.0,
         }
+
+        self.trade_rows = [
+            {
+                "trading_date": date(2026, 1, 2),
+                "open": 100.0,
+                "high": 103.0,
+                "low": 96.0,
+                "close": 104.0,
+            }
+        ]
 
         self.trade_rows = [
             {
@@ -226,6 +235,16 @@ class StopLossTests(SimpleTestCase):
             "open": 100.0,
         }
 
+        self.trade_rows = [
+            {
+                "trading_date": date(2026, 1, 2),
+                "open": 100.0,
+                "high": 103.0,
+                "low": 96.0,
+                "close": 104.0,
+            }
+        ]
+
     def test_bullish_stop_loss_hit(self):
         trade_rows = [
             {
@@ -327,3 +346,35 @@ class StopLossTests(SimpleTestCase):
 
         self.assertEqual(result["exit_price"], 110.0)
         self.assertEqual(result["exit_reason"], "holding_period")
+
+    def test_custom_atr_multiplier_changes_stop_distance(self):
+        trade_rows = [{
+            "trading_date": date(2026, 1, 2),
+            "open": 100.0,
+            "high": 103.0,
+            "low": 94.0,
+            "close": 95.0,
+        }]
+
+        result = simulate_trade(
+            self.signal_date,
+            self.entry_row,
+            trade_rows,
+            {"signal": "bullish", "overall_score": 45},
+            atr_at_signal=5.0,
+            atr_multiplier=1.0,
+        )
+
+        self.assertEqual(result["stop_price"], 95.0)
+        self.assertEqual(result["exit_reason"], "stop_loss")
+
+    def test_zero_atr_multiplier_raises_error(self):
+        with self.assertRaises(ValueError):
+            simulate_trade(
+                self.signal_date,
+                self.entry_row,
+                self.trade_rows,
+                {"signal": "bullish", "overall_score": 45},
+                atr_at_signal=5.0,
+                atr_multiplier=0,
+            )

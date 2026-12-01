@@ -8,7 +8,8 @@ from apps.analysis_engine.services.signal_generator import (
     calculate_support_resistance_score,
     calculate_final_signal
 )
-    
+
+
 class TrendScoringTests(SimpleTestCase):
 
     def test_bullish_trend(self):
@@ -62,7 +63,8 @@ class TrendScoringTests(SimpleTestCase):
         )
 
         self.assertEqual(score, 0)
-        
+
+
 class MomentumScoringTests(SimpleTestCase):
 
     def test_bullish_momentum(self):
@@ -104,7 +106,8 @@ class MomentumScoringTests(SimpleTestCase):
             stoch_d=60,
         )
         self.assertEqual(score, 20)
-        
+
+
 class VolumeScoringTests(SimpleTestCase):
 
     def test_strong_bullish_volume(self):
@@ -126,7 +129,8 @@ class VolumeScoringTests(SimpleTestCase):
     def test_no_price_movement(self):
         score = calculate_volume_score(2.5, 0)
         self.assertEqual(score, 0)
-        
+
+
 class VolatilityScoringTests(SimpleTestCase):
 
     def test_upper_band_breakout(self):
@@ -158,7 +162,8 @@ class VolatilityScoringTests(SimpleTestCase):
     def test_price_at_middle_band(self):
         score = calculate_volatility_score(100, 110, 90, 100)
         self.assertEqual(score, 0)
-        
+
+
 class SupportResistanceScoringTests(SimpleTestCase):
 
     def setUp(self):
@@ -194,20 +199,116 @@ class SupportResistanceScoringTests(SimpleTestCase):
         score = calculate_support_resistance_score(
             97, self.support, []
         )
-        self.assertEqual(score, -80)
+        self.assertAlmostEqual(score, -38.76, places=2)
 
     def test_price_breaks_resistance(self):
         score = calculate_support_resistance_score(
             113, [], self.resistance
         )
-        self.assertEqual(score, 70)
+        self.assertAlmostEqual(score, 39.03, places=2)
 
     def test_no_nearby_zones(self):
         score = calculate_support_resistance_score(
             105, self.support, self.resistance
         )
         self.assertEqual(score, 0)
-        
+
+    def test_multiple_support_zones_selects_strongest_current_candidate(self):
+        support_zones = [
+            {
+                "zone_low": 98,
+                "zone_high": 99,
+                "overall_strength": 60,
+            },
+            {
+                "zone_low": 96,
+                "zone_high": 97,
+                "overall_strength": 95,
+            },
+        ]
+
+        score = calculate_support_resistance_score(
+            99.5,
+            support_zones,
+            [],
+        )
+
+        self.assertAlmostEqual(score, 44.92, places=2)
+
+    def test_multiple_resistance_zones_selects_strongest_current_candidate(self):
+        resistance_zones = [
+            {
+                "zone_low": 101,
+                "zone_high": 102,
+                "overall_strength": 60,
+            },
+            {
+                "zone_low": 103,
+                "zone_high": 104,
+                "overall_strength": 95,
+            },
+        ]
+
+        score = calculate_support_resistance_score(
+            100.5,
+            [],
+            resistance_zones,
+        )
+
+        self.assertAlmostEqual(score, -45.07, places=2)
+
+    def test_distant_broken_support_has_no_influence(self):
+        support_zones = [
+            {
+                "zone_low": 98,
+                "zone_high": 100,
+                "overall_strength": 80,
+            }
+        ]
+
+        score = calculate_support_resistance_score(
+            80,
+            support_zones,
+            [],
+        )
+
+        self.assertEqual(score, 0)
+
+    def test_distant_broken_resistance_has_no_influence(self):
+        resistance_zones = [
+            {
+                "zone_low": 110,
+                "zone_high": 112,
+                "overall_strength": 70,
+            }
+        ]
+
+        score = calculate_support_resistance_score(
+            130,
+            [],
+            resistance_zones,
+        )
+
+        self.assertEqual(score, 0)
+
+    def test_score_never_exceeds_strength_limit(self):
+        support_zones = [
+            {
+                "zone_low": 98,
+                "zone_high": 100,
+                "overall_strength": 100,
+            }
+        ]
+
+        score = calculate_support_resistance_score(
+            99,
+            support_zones,
+            [],
+        )
+
+        self.assertLessEqual(score, 100)
+
+
 class FinalSignalTests(SimpleTestCase):
 
     def test_strong_bullish_signal(self):

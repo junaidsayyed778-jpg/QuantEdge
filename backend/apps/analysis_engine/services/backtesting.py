@@ -23,6 +23,7 @@ from .signal_generator import (
     calculate_final_signal,
 )
 
+from .market_regime import classify_market_regime
 
 class BacktestConfig:
     MINIMUM_CANDLES = 200
@@ -32,6 +33,8 @@ class BacktestConfig:
     ROUND_TRIP_COST_PCT = 0.1
 
     SIGNAL_THRESHOLD = 20
+    
+    ATR_STOP_MULTIPLIER = 2.0
 
 #loads hostorical OHLCV data for a stock
 def load_backtest_data(symbol: str) -> pd.DataFrame:
@@ -235,6 +238,7 @@ def simulate_trade(
     trade_rows,
     signal_results,
     atr_at_signal=None,
+    atr_multiplier=BacktestConfig.ATR_STOP_MULTIPLIER,
 ):
     signal = signal_results["signal"]
 
@@ -250,8 +254,11 @@ def simulate_trade(
     if atr_at_signal is None or atr_at_signal <= 0:
         raise ValueError("ATR must be greater than zero.")
 
-    stop_distance = float(atr_at_signal) * 2
-
+    if atr_multiplier <= 0:
+        raise ValueError("ATR multiplier must be greater than zero.")
+    
+    stop_distance = float(atr_at_signal) * float(atr_multiplier)
+    
     is_bullish = signal in ("bullish", "strong_bullish")
 
     stop_price = (
@@ -322,7 +329,7 @@ def simulate_trade(
         "win": net_return > 0,
     }
 #coordinates the complete historical simulation
-def run_backtest(symbol: str):
+def run_backtest(symbol: str, atr_multiplier: float = BacktestConfig.ATR_STOP_MULTIPLIER):
     df = prepare_backtest_indicators(
         load_backtest_data(symbol)
     )
@@ -336,6 +343,7 @@ def run_backtest(symbol: str):
     required_indicators = [
         "sma_20",
         "sma_50",
+        "sma_200",
         "ema_20",
         "ema_50",
         "rsi_14",
@@ -392,9 +400,11 @@ def run_backtest(symbol: str):
             trade_rows=trade_rows,
             signal_results=signal_result,
             atr_at_signal=row["atr_14"],
+            atr_multiplier=atr_multiplier,
         )
 
         if trade is not None:
+            trade["market_regime"] = classify_market_regime(row)
             trades.append(trade)
             i += holding_period
         else:

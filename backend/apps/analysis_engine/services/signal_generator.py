@@ -119,57 +119,98 @@ def calculate_support_resistance_score(
     support_zone,
     resistance_zones,
 ):
+    if current_price <= 0:
+        return 0
+
     candidates = []
-    
-    #Support analysis
+    max_distance_pct = 2.0
+
+    # Support analysis
     for zone in support_zone:
         zone_low = zone["zone_low"]
         zone_high = zone["zone_high"]
         strength = zone["overall_strength"]
-        
-        if current_price < zone_low:
-            score = -strength
-        elif current_price <= zone_high:
+
+        if zone_low <= current_price <= zone_high:
             score = strength
-        else:
+
+        elif current_price > zone_high:
             distance_pct = (
                 (current_price - zone_high) / current_price
             ) * 100
-            
-            if distance_pct <= 2:
-                score = strength * 0.7
-            else:
+
+            if distance_pct > max_distance_pct:
                 continue
-            
+
+            influence = 1 - (
+                distance_pct / max_distance_pct
+            )
+
+            score = strength * influence
+
+        else:
+            distance_pct = (
+                (zone_low - current_price) / current_price
+            ) * 100
+
+            if distance_pct > max_distance_pct:
+                continue
+
+            influence = 1 - (
+                distance_pct / max_distance_pct
+            )
+
+            score = -strength * influence
+
         candidates.append(score)
-        
-    #Resistance analysis
+
+    # Resistance analysis
     for zone in resistance_zones:
         zone_low = zone["zone_low"]
         zone_high = zone["zone_high"]
         strength = zone["overall_strength"]
-        
-        if current_price > zone_high:
-            score = strength
-        elif current_price >= zone_low:
+
+        if zone_low <= current_price <= zone_high:
             score = -strength
-        else: 
+
+        elif current_price < zone_low:
             distance_pct = (
                 (zone_low - current_price) / current_price
             ) * 100
-            
-            if distance_pct <= 2:
-                score = -strength * 0.7
-            else:
+
+            if distance_pct > max_distance_pct:
                 continue
-            
+
+            influence = 1 - (
+                distance_pct / max_distance_pct
+            )
+
+            score = -strength * influence
+
+        else:
+            distance_pct = (
+                (current_price - zone_high) / current_price
+            ) * 100
+
+            if distance_pct > max_distance_pct:
+                continue
+
+            influence = 1 - (
+                distance_pct / max_distance_pct
+            )
+
+            score = strength * influence
+
         candidates.append(score)
-        
+
     if not candidates:
         return 0
 
-    return max(candidates, key=abs)
-
+    return round(
+        max(candidates, key=abs),
+        2,
+    )
+    
 def calculate_final_signal(
     trend_score,
     momentum_score,
