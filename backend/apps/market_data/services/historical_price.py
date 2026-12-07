@@ -7,6 +7,10 @@ from django.db import transaction
 from apps.market_data.models import Stock, HistoricalPrice
 from apps.market_data.services.yahoo_finance import YahooFinanceClient
 
+from apps.market_data.services.data_quality import (
+    validate_historical_prices,
+)
+
 
 class HistoricalPriceService:
 
@@ -35,9 +39,43 @@ class HistoricalPriceService:
             interval=interval,
         )
 
+        if data.empty:
+            raise ValueError(
+                f"No historical prices found for {symbol}."
+            )
+
+        # Prepare normalized data for validation.
+        validation_data = data.rename(columns={
+            "Open": "open",
+            "High": "high",
+            "Low": "low",
+            "Close": "close",
+            "Adj Close": "adjusted_close",
+            "Volume": "volume",
+        }).copy()
+
+        validation_data["trading_date"] = data.index.date
+
+        # Validate before creating database objects.
+        quality_report = validate_historical_prices(
+            validation_data
+        )
+
+        if not quality_report["is_valid"]:
+            raise ValueError(
+                f"Historical data validation failed: "
+                f"{quality_report['errors']}"
+            )
+
+        # Build database records only after validation.
         price_objects = []
 
         for timestamp, row in data.iterrows():
+
+            if "Adj Close" not in data.columns:
+                raise ValueError(
+                    "Yahoo Finance did not provide adjusted closing prices."
+                )
 
             price_objects.append(
                 HistoricalPrice(
@@ -49,7 +87,7 @@ class HistoricalPriceService:
                     close=Decimal(str(row["Close"])),
                     adjusted_close=Decimal(
                         str(row["Adj Close"])
-                    ) if "Adj Close" in data.columns else None,
+                    ),
                     volume=int(row["Volume"]),
                     data_source="Yahoo Finance",
                 )
@@ -81,4 +119,5 @@ class HistoricalPriceService:
             "symbol": symbol,
             "records_received": len(data),
             "records_synced": len(price_objects),
+            "quality_report": quality_report,
         }

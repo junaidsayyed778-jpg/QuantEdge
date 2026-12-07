@@ -67,3 +67,19 @@ class Command(BaseCommand):
                 f"Records synced: {result['records_synced']}"
             )
         )
+
+        quality_report = result["quality_report"]
+
+        self.stdout.write(
+            f"Data quality: "
+            f"{'VALID' if quality_report['is_valid'] else 'INVALID'}"
+        )
+
+        for warning in quality_report["warnings"]:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"WARNING [{warning['code']}]: "
+                    f"{warning['message']} "
+                    f"Rows: {warning['rows']}"
+                )
+            )
